@@ -1,53 +1,82 @@
-// Keyboard and pointer input. Held keys give a steering direction; one-shot presses (start or
-// restart, pause) are queued as bit flags and taken once by the loop, so a press between two
-// frames is never lost and never counted twice.
+// Pointer input, cursor rendering, hotspot hover detection, click routing
+import { playBleep } from './audio.js';
 
-export const ACTION_CONFIRM = 1;
-export const ACTION_PAUSE = 2;
+export function createInput(canvas, world, inventory, dialogue, callbacks) {
+  let mouseX = -100;
+  let mouseY = -100;
+  let hoveredHotspot = null;
+  let clickedRipple = null;
 
-const LEFT = new Set(['ArrowLeft', 'KeyA']);
-const RIGHT = new Set(['ArrowRight', 'KeyD']);
-const CONFIRM = new Set(['Space', 'Enter']);
-const PAUSE = new Set(['KeyP', 'Escape']);
+  window.addEventListener('pointermove', (e) => {
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
+    mouseX = (e.clientX - rect.left) * scaleX;
+    mouseY = (e.clientY - rect.top) * scaleY;
 
-export function createInput(target) {
-  let left = false;
-  let right = false;
-  let actions = 0;
-
-  window.addEventListener('keydown', (event) => {
-    if (LEFT.has(event.code)) left = true;
-    else if (RIGHT.has(event.code)) right = true;
-    else if (CONFIRM.has(event.code)) {
-      if (!event.repeat) actions |= ACTION_CONFIRM;
-    } else if (PAUSE.has(event.code)) {
-      if (!event.repeat) actions |= ACTION_PAUSE;
-    } else return;
-    event.preventDefault();
+    hoveredHotspot = null;
+    for (const h of world.hotspots) {
+      if (mouseX >= h.x && mouseX <= h.x + h.w && mouseY >= h.y && mouseY <= h.y + h.h) {
+        hoveredHotspot = h;
+        break;
+      }
+    }
   });
-  window.addEventListener('keyup', (event) => {
-    if (LEFT.has(event.code)) left = false;
-    else if (RIGHT.has(event.code)) right = false;
-  });
-  // A key released while the tab is hidden never sends keyup: let go of everything on blur.
-  window.addEventListener('blur', () => {
-    left = false;
-    right = false;
-  });
-  target.addEventListener('pointerdown', () => {
-    actions |= ACTION_CONFIRM;
+
+  window.addEventListener('pointerdown', (e) => {
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
+    const x = (e.clientX - rect.left) * scaleX;
+    const y = (e.clientY - rect.top) * scaleY;
+
+    clickedRipple = { x, y, radius: 5, alpha: 1.0 };
+    playBleep(520, 'sine', 0.05);
+
+    if (dialogue.isActive()) {
+      dialogue.skipOrNext();
+      return;
+    }
+
+    if (y >= 630) {
+      const items = inventory.getItems();
+      const slotWidth = 100;
+      const startX = 400;
+      items.forEach((item, idx) => {
+        const sx = startX + idx * (slotWidth + 20);
+        if (x >= sx && x <= sx + slotWidth && y <= 700) {
+          inventory.select(item.id);
+        }
+      });
+      return;
+    }
+
+    if (hoveredHotspot) {
+      if (callbacks.onHotspotClick) {
+        callbacks.onHotspotClick(hoveredHotspot);
+      }
+    } else {
+      world.walkTo(x);
+      inventory.clearSelection();
+    }
   });
 
   return {
-    /** -1 for left, 1 for right, 0 for neither or both. */
-    direction() {
-      return (right ? 1 : 0) - (left ? 1 : 0);
+    getHovered() {
+      return hoveredHotspot;
     },
-    /** The one-shot presses since the last call, as ACTION_* flags. */
-    takeActions() {
-      const taken = actions;
-      actions = 0;
-      return taken;
+    getMouse() {
+      return { x: mouseX, y: mouseY };
     },
+    getRipple() {
+      return clickedRipple;
+    },
+    updateRipple(dt) {
+      if (clickedRipple) {
+        clickedRipple.radius += dt * 200;
+        clickedRipple.alpha -= dt * 2.5;
+        if (clickedRipple.alpha <= 0) clickedRipple = null;
+      }
+    }
   };
 }
